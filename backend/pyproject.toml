@@ -1,0 +1,13 @@
+[project]
+name = "classifier-data-selector-backend"
+version = "0.1.0"
+description = "FastAPI backend for classifier training data selection"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.136.3",
+    "numpy>=2.4.6",
+    "openpyxl>=3.1.5",
+    "pillow>=12.2.0",
+    "python-multipart>=0.0.30",
+    "uvicorn[standard]>=0.48.0",
+]

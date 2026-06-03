@@ -1,0 +1,51 @@
+export interface DatasetInfo {
+  name: string;
+  episode_count: number;
+  annotated_count: number;
+  total_frames: number;
+  cameras: string[];
+}
+
+export interface EpisodeInfo {
+  name: string;
+  dataset: string;
+  frame_count: number;
+  cameras: string[];
+  camera_mapping: Record<string, string>;
+  annotated_count: number;
+}
+
+export interface AnnotationSegment {
+  id: number;
+  dataset: string;
+  episode: string;
+  start_frame: number;
+  end_frame: number;
+  label: number; // 1 = success, 0 = failure
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AnnotationCreate {
+  dataset: string;
+  episode: string;
+  start_frame: number;
+  end_frame: number;
+  label: number;
+}
+
+export interface ExportInfo {
+  dataset: string;
+  success_count: number;
+  failure_count: number;
+  episode_count: number;
+  annotated_episodes: string[];
+}
+
+export interface ExportResult {
+  success: boolean;
+  success_path: string;
+  failure_path: string;
+  success_count: number;
+  failure_count: number;
+}
