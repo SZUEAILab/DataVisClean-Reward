@@ -1,0 +1,20 @@
+{
+  "name": "classifier-data-selector",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Multi-view binary classifier training data selector",
+  "workspaces": ["frontend"],
+  "scripts": {
+    "dev": "concurrently -n backend,frontend -c blue,green \"npm run dev:backend\" \"npm run dev:frontend\"",
+    "dev:backend": "cd backend && uv run uvicorn main:app --host 0.0.0.0 --port 9055",
+    "dev:frontend": "cd frontend && npm run dev",
+    "build": "cd frontend && npm run build",
+    "lint": "cd frontend && npm run lint",
+    "check": "cd frontend && npx tsc --noEmit",
+    "clean": "rm -rf frontend/.next frontend/node_modules backend/.venv backend/__pycache__ backend/routers/__pycache__ backend/exports",
+    "setup": "cd backend && uv sync && cd ../frontend && npm install"
+  },
+  "devDependencies": {
+    "concurrently": "^9.0.0"
+  }
+}

@@ -10,6 +10,7 @@ dist/
 node_modules/
 .next/
 out/
+*.tsbuildinfo
 
 # IDE
 .vscode/
@@ -24,7 +25,12 @@ Thumbs.db
 # Project
 exports/
 annotations.db
+backend/exports/
 
 # Env
 .env
 .env.local
+
+# Debug
+*.log
+npm-debug.log*
