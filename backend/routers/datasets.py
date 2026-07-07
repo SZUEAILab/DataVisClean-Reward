@@ -3,6 +3,8 @@ import asyncio
 import os
 import re
 import json
+import subprocess
+import tempfile
 import time
 from pathlib import Path
 from typing import Optional, AsyncGenerator
@@ -95,23 +97,25 @@ def list_datasets():
         episodes = _discover_episodes(main.DATA_ROOT, ds_name)
         total_frames = 0
         all_cameras = set()
-        # Sample first episode for camera info
         if episodes:
-            first_ep = ds_path / episodes[0]
-            all_cameras = set(_scan_cameras(first_ep))
             for ep in episodes:
                 ep_dir = ds_path / ep
-                for cam in all_cameras:
-                    total_frames += _count_frames(ep_dir, cam)
-                break  # just sample one episode's frame count
+                cams = _scan_cameras(ep_dir)
+                for cam in cams:
+                    all_cameras.add(cam)
+                # Count frames using first camera only (annotation is per-frame, not per-camera)
+                if cams:
+                    total_frames += _count_frames(ep_dir, cams[0])
 
         stats = get_annotation_stats(ds_name)
+        from database import get_all_crops
         result.append(DatasetInfo(
             name=ds_name,
             episode_count=len(episodes),
             annotated_count=stats["success_count"] + stats["failure_count"],
             total_frames=total_frames,
             cameras=list(all_cameras),
+            crop_configs=get_all_crops(ds_name),
         ).model_dump())
     return result
 
@@ -124,16 +128,15 @@ def list_episodes(dataset: str):
         raise HTTPException(status_code=404, detail="Dataset not found")
 
     episodes = _discover_episodes(main.DATA_ROOT, dataset)
-    from database import list_annotations
+    from database import list_annotations, get_all_crops
+    crops = get_all_crops(dataset)
 
     result = []
     for ep_name in episodes:
         ep_dir = ds_path / ep_name
         cameras = _scan_cameras(ep_dir)
         mapping = _get_camera_mapping(ep_dir)
-        # Count frames using the first camera
         frame_count = _count_frames(ep_dir, cameras[0]) if cameras else 0
-        # Count annotated frames
         annotations = list_annotations(dataset, ep_name)
         annotated_count = sum(a["end_frame"] - a["start_frame"] + 1 for a in annotations)
 
@@ -144,6 +147,7 @@ def list_episodes(dataset: str):
             cameras=cameras,
             camera_mapping=mapping,
             annotated_count=annotated_count,
+            crop_configs=crops,
         ).model_dump())
 
     return result
@@ -181,14 +185,60 @@ def get_frame(dataset: str, episode: str, camera: str, frame: int):
     if not ep_dir.exists():
         raise HTTPException(status_code=404, detail="Episode not found")
 
-    # frame is 0-indexed; the file uses the frame number from file names
-    # The image files are named like: RealSense_head_rgb_0.jpg, RealSense_head_rgb_1.jpg, ...
     image_path = ep_dir / f"{camera}_rgb_{frame}.jpg"
-
     if not image_path.exists():
         raise HTTPException(status_code=404, detail=f"Frame not found: {camera}_rgb_{frame}.jpg")
 
-    return FileResponse(image_path, media_type="image/jpeg")
+    return FileResponse(
+        image_path,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
+VIDEO_DIR = Path("videos")
+
+
+@router.get("/{dataset}/episodes/{episode}/video/{camera}.mp4")
+def get_video(dataset: str, episode: str, camera: str):
+    """Generate (or serve cached) H.264 MP4 from image sequence."""
+    ep_dir = main.DATA_ROOT / dataset / episode
+    if not ep_dir.exists():
+        raise HTTPException(status_code=404, detail="Episode not found")
+
+    # Check image sequence exists
+    test_img = ep_dir / f"{camera}_rgb_0.jpg"
+    if not test_img.exists():
+        raise HTTPException(status_code=404, detail=f"Camera not found: {camera}")
+
+    VIDEO_DIR.mkdir(exist_ok=True)
+    mp4_path = VIDEO_DIR / f"{dataset}_{episode}_{camera}.mp4"
+
+    if not mp4_path.exists():
+        # Encode with ffmpeg: ultrafast preset for speed, CRF 23 for quality
+        cmd = [
+            "ffmpeg", "-y",
+            "-framerate", "20",
+            "-start_number", "0",
+            "-i", str(ep_dir / f"{camera}_rgb_%d.jpg"),
+            "-c:v", "libx264",
+            "-preset", "ultrafast",
+            "-crf", "23",
+            "-g", "1", "-keyint_min", "1",  # all I-frames for frame-accurate seek
+            "-pix_fmt", "yuv420p",
+            "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",  # ensure even dimensions
+            str(mp4_path),
+        ]
+        subprocess.run(cmd, check=True, capture_output=True, timeout=120)
+
+    return FileResponse(
+        mp4_path,
+        media_type="video/mp4",
+        headers={
+            "Cache-Control": "public, max-age=86400",
+            "Accept-Ranges": "bytes",
+        },
+    )
 
 
 @router.get("/{dataset}/episodes/{episode}/stream/{camera}")

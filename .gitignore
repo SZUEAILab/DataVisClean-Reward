@@ -34,3 +34,4 @@ backend/exports/
 # Debug
 *.log
 npm-debug.log*
+videos/

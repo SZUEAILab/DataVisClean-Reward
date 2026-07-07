@@ -77,33 +77,79 @@ export default function Home() {
                 : 0;
             return (
               <Link key={ds.name} href={`/${encodeURIComponent(ds.name)}`}>
-                <Card className="h-full hover:shadow-md hover:border-primary/30 transition-all cursor-pointer">
-                  <CardHeader>
-                    <CardTitle className="text-lg flex items-center gap-2">
-                      <FolderOpen className="h-5 w-5 text-blue-500" />
-                      {ds.name}
-                    </CardTitle>
+                <Card className="h-full hover:shadow-lg hover:border-primary/20 transition-all cursor-pointer group">
+                  <CardHeader className="pb-3">
+                    <div className="flex items-start justify-between">
+                      <CardTitle className="text-lg flex items-center gap-2">
+                        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50">
+                          <FolderOpen className="h-4 w-4 text-blue-500" />
+                        </div>
+                        {ds.name}
+                      </CardTitle>
+                      <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${
+                        progress > 80 ? "bg-emerald-100 text-emerald-700" :
+                        progress > 30 ? "bg-amber-100 text-amber-700" :
+                        "bg-muted text-muted-foreground"
+                      }`}>
+                        {progress}%
+                      </span>
+                    </div>
                   </CardHeader>
-                  <CardContent className="space-y-3">
-                    <div className="text-sm text-muted-foreground space-y-1">
-                      <p>{ds.episode_count} 个 episode</p>
-                      <p>相机: {ds.cameras.join(", ") || "—"}</p>
-                      <p>已标注: {ds.annotated_count} / {ds.total_frames} 帧</p>
+                  <CardContent className="space-y-4">
+                    {/* Stats row */}
+                    <div className="grid grid-cols-3 gap-2 text-center">
+                      <div className="rounded-md bg-muted/50 py-2">
+                        <p className="text-lg font-semibold tabular-nums">{ds.episode_count}</p>
+                        <p className="text-[10px] text-muted-foreground">Episodes</p>
+                      </div>
+                      <div className="rounded-md bg-muted/50 py-2">
+                        <p className="text-lg font-semibold tabular-nums">{ds.total_frames}</p>
+                        <p className="text-[10px] text-muted-foreground">总帧</p>
+                      </div>
+                      <div className="rounded-md bg-muted/50 py-2">
+                        <p className="text-lg font-semibold tabular-nums">{ds.annotated_count}</p>
+                        <p className="text-[10px] text-muted-foreground">已标注</p>
+                      </div>
                     </div>
+
+                    {/* Progress bar */}
                     <div className="space-y-1">
-                      <Progress value={progress} className={progress > 0 ? "[&_[data-slot=progress-indicator]]:!bg-green-500" : ""} />
-                      <p className="text-xs text-muted-foreground text-right">{progress}%</p>
+                      <div className="flex justify-between text-[11px] text-muted-foreground">
+                        <span>标注进度</span>
+                        <span>{ds.annotated_count}/{ds.total_frames}</span>
+                      </div>
+                      <Progress value={progress} className="h-1.5 [&_[data-slot=progress-indicator]]:!bg-green-500" />
                     </div>
-                    <div className="mt-3 pt-3 border-t flex justify-end">
+
+                    {/* Cameras */}
+                    <div className="flex flex-wrap gap-1.5">
+                      {ds.cameras.map((cam) => {
+                        const c = ds.crop_configs?.[cam];
+                        const cropped = c && c.length === 4 && c[2] < c[3];
+                        return (
+                          <span key={cam} className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] ${
+                            cropped ? "bg-lime-100 text-lime-700" : "bg-muted text-muted-foreground"
+                          }`}>
+                            <span className={`w-1.5 h-1.5 rounded-full ${cropped ? "bg-lime-400" : "bg-muted-foreground/30"}`} />
+                            {cam}
+                          </span>
+                        );
+                      })}
+                    </div>
+
+                    {/* Actions */}
+                    <div className="flex gap-2 pt-1 border-t">
+                      <Button variant="ghost" size="sm" className="flex-1 h-7 text-xs opacity-0 group-hover:opacity-100 transition-opacity">
+                        进入标注 →
+                      </Button>
                       <Button
-                        variant="outline"
-                        size="sm"
+                        variant="outline" size="sm" className="h-7 text-xs"
                         onClick={(e) => {
                           e.preventDefault();
                           setExportDataset(ds.name);
                         }}
                       >
-                        <Download className="h-3.5 w-3.5 mr-1" /> 导出
+                        <Download className="h-3 w-3 mr-1" />导出
                       </Button>
                     </div>
                   </CardContent>

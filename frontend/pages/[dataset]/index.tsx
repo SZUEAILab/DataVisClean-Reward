@@ -20,6 +20,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { LoadingSpinner } from "@/components/LoadingSpinner";
 import { ExportDialog } from "@/components/ExportDialog";
 import { ArrowLeft, Camera, Tag, CheckCircle, Download } from "lucide-react";
+import { DatasetConfigDialog } from "@/components/DatasetConfigDialog";
 
 export default function DatasetPage() {
   const router = useRouter();
@@ -73,12 +74,17 @@ export default function DatasetPage() {
 
       <div className="flex items-center gap-3 mb-1">
         <h1 className="text-2xl font-bold tracking-tight">{dataset}</h1>
+        <DatasetConfigDialog dataset={dataset} cameras={episodes[0]?.cameras || []} />
         <Button variant="outline" size="sm" onClick={() => setShowExport(true)}>
           <Download className="h-3.5 w-3.5 mr-1" /> 导出
         </Button>
       </div>
       <p className="text-muted-foreground mb-6">
-        {episodes.length} 个 episode · 相机: {episodes[0]?.cameras.join(", ") || "—"}
+        {episodes.length} 个 episode · 相机: {episodes[0]?.cameras.map((cam) => {
+          const c = episodes[0]?.crop_configs?.[cam];
+          const cropped = c && c.length === 4 && c[2] < c[3];
+          return `${cropped ? "🟢" : "⚪"}${cam}`;
+        }).join("  ") || "—"}
       </p>
 
       {/* Stats */}

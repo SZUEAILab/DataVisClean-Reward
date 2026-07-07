@@ -126,3 +126,42 @@ def get_annotation_stats(dataset: str) -> dict:
         "failure_count": total_failure,
         "annotated_episodes": [e[0] for e in episodes],
     }
+
+
+# ── Dataset config (unified) ───────────────────────────────────────
+
+def init_config_table():
+    conn = get_db()
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS dataset_configs (
+            dataset TEXT PRIMARY KEY,
+            config_json TEXT NOT NULL DEFAULT '{}'
+        )
+    """)
+    conn.commit()
+    conn.close()
+
+
+def get_config(dataset: str) -> str | None:
+    conn = get_db()
+    row = conn.execute("SELECT config_json FROM dataset_configs WHERE dataset = ?", (dataset,)).fetchone()
+    conn.close()
+    return row["config_json"] if row else None
+
+
+def set_config(dataset: str, config_json: str):
+    conn = get_db()
+    conn.execute(
+        "INSERT OR REPLACE INTO dataset_configs (dataset, config_json) VALUES (?, ?)",
+        (dataset, config_json),
+    )
+    conn.commit()
+    conn.close()
+
+
+# ── Legacy crop access (delegates to unified config) ────────────────
+
+def get_all_crops(dataset: str) -> dict:
+    import json
+    cfg = json.loads(get_config(dataset) or "{}")
+    return cfg.get("crops", {})

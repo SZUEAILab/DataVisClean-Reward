@@ -10,4 +10,5 @@ dependencies = [
     "pillow>=12.2.0",
     "python-multipart>=0.0.30",
     "uvicorn[standard]>=0.48.0",
+    "websockets>=16.0",
 ]

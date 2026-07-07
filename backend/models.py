@@ -13,15 +13,17 @@ class DatasetInfo(BaseModel):
     annotated_count: int
     total_frames: int
     cameras: list[str]
+    crop_configs: dict[str, list] = {}
 
 
 class EpisodeInfo(BaseModel):
     name: str
     dataset: str
     frame_count: int
-    cameras: list[str]              # original camera names (e.g. RealSense_head)
-    camera_mapping: dict[str, str]   # original -> classifier key
-    annotated_count: int             # number of frames covered by annotations
+    cameras: list[str]
+    camera_mapping: dict[str, str]
+    annotated_count: int
+    crop_configs: dict[str, list] = {}
 
 
 class AnnotationSegment(BaseModel):

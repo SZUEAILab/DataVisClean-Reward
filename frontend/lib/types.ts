@@ -1,9 +1,13 @@
+// crop: [y1, y2, x1, x2] or null
+export type CropInfo = number[];
+
 export interface DatasetInfo {
   name: string;
   episode_count: number;
   annotated_count: number;
   total_frames: number;
   cameras: string[];
+  crop_configs: Record<string, CropInfo>;
 }
 
 export interface EpisodeInfo {
@@ -13,6 +17,7 @@ export interface EpisodeInfo {
   cameras: string[];
   camera_mapping: Record<string, string>;
   annotated_count: number;
+  crop_configs: Record<string, CropInfo>;
 }
 
 export interface AnnotationSegment {

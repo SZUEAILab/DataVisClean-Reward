@@ -1,201 +1,71 @@
-import { useRef, useCallback, useEffect, useState } from "react";
+import { useRef, useCallback, useMemo, useState, useEffect } from "react";
 import type { AnnotationSegment } from "@/lib/types";
 
 interface TimelineProps {
   totalFrames: number;
   currentFrame: number;
   annotations: AnnotationSegment[];
-  selectionStart: number | null;
-  selectionEnd: number | null;
+  cutPoints: number[];
+  selectedSegment: { start: number; end: number } | null;
   onFrameChange: (frame: number) => void;
-  onSelectionChange: (start: number | null, end: number | null) => void;
-  onSegmentResize: (id: number, edge: "start" | "end", newFrame: number) => void;
-  onSegmentSplit: (id: number, atFrame: number) => void;
-  onSegmentDelete: (id: number) => void;
-  selectedSegments: Set<number>;
-  onToggleSelect: (id: number) => void;
-  onClearSelect: () => void;
+  onAddCut: (frame: number) => void;
+  onSelectSegment: (start: number, end: number) => void;
 }
+
+const SNAP_THRESHOLD = 3; // frames
 
 export default function Timeline({
   totalFrames,
   currentFrame,
   annotations,
-  selectionStart,
-  selectionEnd,
+  cutPoints,
+  selectedSegment,
   onFrameChange,
-  onSelectionChange,
-  onSegmentResize,
-  onSegmentSplit,
-  onSegmentDelete,
-  selectedSegments,
-  onToggleSelect,
-  onClearSelect,
+  onAddCut,
+  onSelectSegment,
 }: TimelineProps) {
   const barRef = useRef<HTMLDivElement>(null);
-  const dragging = useRef(false);
-  const resizeDrag = useRef<{
-    id: number;
-    edge: "start" | "end";
-  } | null>(null);
-  const shouldIgnoreClick = useRef(false);
-
-  const [hoveredEdge, setHoveredEdge] = useState<{
-    id: number;
-    edge: "start" | "end";
-  } | null>(null);
-
-  const [tooltip, setTooltip] = useState<{
-    x: number;
-    y: number;
-    frame: number;
-  } | null>(null);
-
-  const [contextMenu, setContextMenu] = useState<{
-    x: number;
-    y: number;
-    segmentId: number;
-    frame: number;
-  } | null>(null);
+  const [hoverFrame, setHoverFrame] = useState<number | null>(null);
+  const [snapped, setSnapped] = useState(false);
 
   const frameFromEvent = useCallback(
     (e: React.MouseEvent | MouseEvent): number => {
       if (!barRef.current) return 0;
       const rect = barRef.current.getBoundingClientRect();
       const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-      return Math.floor(ratio * (totalFrames - 1));
+      return Math.round(ratio * (totalFrames - 1));
     },
-    [totalFrames]
+    [totalFrames],
   );
 
-  const getSegmentPixelBounds = useCallback(
-    (seg: AnnotationSegment, totalWidth: number) => {
-      const maxFrame = Math.max(totalFrames - 1, 1);
-      const leftPx = (seg.start_frame / maxFrame) * totalWidth;
-      const widthRatio =
-        (seg.end_frame - seg.start_frame + 1) / Math.max(totalFrames, 1);
-      const rightPx = leftPx + widthRatio * totalWidth;
-      return { leftPx, rightPx };
-    },
-    [totalFrames]
-  );
-
-  const detectEdge = useCallback(
-    (
-      e: React.MouseEvent | MouseEvent
-    ): { id: number; edge: "start" | "end" } | null => {
-      if (!barRef.current) return null;
-      const rect = barRef.current.getBoundingClientRect();
-      const mouseX = e.clientX - rect.left;
-      const totalWidth = rect.width;
-      const threshold = 4;
-
-      for (const seg of annotations) {
-        const { leftPx, rightPx } = getSegmentPixelBounds(seg, totalWidth);
-
-        if (Math.abs(mouseX - leftPx) <= threshold) {
-          return { id: seg.id, edge: "start" };
-        }
-        if (Math.abs(mouseX - rightPx) <= threshold) {
-          return { id: seg.id, edge: "end" };
-        }
+  // Snap to nearest cut point if within threshold
+  const snapFrame = useCallback(
+    (frame: number): number => {
+      for (const c of cutPoints) {
+        if (Math.abs(c - frame) <= SNAP_THRESHOLD) return c;
       }
-      return null;
+      return frame;
     },
-    [annotations, getSegmentPixelBounds]
+    [cutPoints],
   );
 
-  const findSegmentAt = useCallback(
-    (
-      e: React.MouseEvent | MouseEvent
-    ): AnnotationSegment | null => {
-      if (!barRef.current) return null;
-      const rect = barRef.current.getBoundingClientRect();
-      const mouseX = e.clientX - rect.left;
-      const totalWidth = rect.width;
-
-      for (const seg of annotations) {
-        const { leftPx, rightPx } = getSegmentPixelBounds(seg, totalWidth);
-        if (mouseX >= leftPx && mouseX <= rightPx) {
-          return seg;
-        }
-      }
-      return null;
-    },
-    [annotations, getSegmentPixelBounds]
-  );
-
-  const handleMouseMove = useCallback(
-    (e: React.MouseEvent) => {
-      const edge = detectEdge(e);
-      setHoveredEdge(edge);
-    },
-    [detectEdge]
-  );
-
-  const handleMouseDown = useCallback(
-    (e: React.MouseEvent) => {
-      const edge = detectEdge(e);
-      if (edge) {
-        shouldIgnoreClick.current = true;
-        resizeDrag.current = { id: edge.id, edge: edge.edge };
-        const frame = frameFromEvent(e);
-        setTooltip({ x: e.clientX, y: e.clientY - 24, frame });
-
-        const onMove = (ev: MouseEvent) => {
-          if (!resizeDrag.current) return;
-          const f = frameFromEvent(ev);
-          setTooltip({ x: ev.clientX, y: ev.clientY - 24, frame: f });
-        };
-
-        const onUp = (ev: MouseEvent) => {
-          if (resizeDrag.current) {
-            const f = frameFromEvent(ev);
-            onSegmentResize(
-              resizeDrag.current.id,
-              resizeDrag.current.edge,
-              f
-            );
-          }
-          resizeDrag.current = null;
-          setTooltip(null);
-          setHoveredEdge(null);
-          window.removeEventListener("mousemove", onMove);
-          window.removeEventListener("mouseup", onUp);
-        };
-
-        window.addEventListener("mousemove", onMove);
-        window.addEventListener("mouseup", onUp);
-        return;
-      }
-
-      if (e.ctrlKey || e.metaKey) {
-        const seg = findSegmentAt(e);
-        if (seg) {
-          shouldIgnoreClick.current = true;
-          onToggleSelect(seg.id);
-          return;
-        }
-      }
-
-      shouldIgnoreClick.current = false;
-      onClearSelect();
-      dragging.current = true;
-      const frame = frameFromEvent(e);
-      onSelectionChange(frame, null);
-      onFrameChange(frame);
+  // Drag any element on the timeline (playhead or cut marker)
+  const startDrag = useCallback(
+    (e: React.MouseEvent, onDrag: (frame: number) => void, onEnd?: () => void) => {
+      e.stopPropagation();
+      e.preventDefault();
 
       const onMove = (ev: MouseEvent) => {
-        if (!dragging.current) return;
-        const endFrame = frameFromEvent(ev);
-        onSelectionChange(
-          Math.min(frame, endFrame),
-          Math.max(frame, endFrame)
-        );
+        if (barRef.current) {
+          const rect = barRef.current.getBoundingClientRect();
+          const ratio = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+          const f = Math.round(ratio * (totalFrames - 1));
+          onDrag(f);
+        }
       };
 
       const onUp = () => {
-        dragging.current = false;
+        onEnd?.();
         window.removeEventListener("mousemove", onMove);
         window.removeEventListener("mouseup", onUp);
       };
@@ -203,175 +73,192 @@ export default function Timeline({
       window.addEventListener("mousemove", onMove);
       window.addEventListener("mouseup", onUp);
     },
-    [
-      frameFromEvent,
-      onFrameChange,
-      onSelectionChange,
-      detectEdge,
-      findSegmentAt,
-      onToggleSelect,
-      onClearSelect,
-      onSegmentResize,
-    ]
+    [totalFrames],
   );
 
-  const handleClick = useCallback(
+  // ── Playhead drag ──
+  const handlePlayheadMouseDown = useCallback(
     (e: React.MouseEvent) => {
-      if (shouldIgnoreClick.current) {
-        shouldIgnoreClick.current = false;
-        return;
-      }
-      const frame = frameFromEvent(e);
-      onFrameChange(frame);
-      onSelectionChange(null, null);
+      startDrag(e,
+        (f) => {
+          const sf = snapFrame(f);
+          setSnapped(cutPoints.some((c) => Math.abs(c - sf) <= SNAP_THRESHOLD));
+          onFrameChange(sf);
+        },
+        () => setSnapped(false),
+      );
     },
-    [frameFromEvent, onFrameChange, onSelectionChange]
+    [startDrag, snapFrame, onFrameChange, cutPoints],
   );
 
-  const handleContextMenu = useCallback(
+  // ── Cut marker drag ──
+  const cutDragRef = useRef({ from: 0, to: 0 });
+
+  const handleCutDrag = useCallback(
+    (cutFrame: number) => (e: React.MouseEvent) => {
+      cutDragRef.current = { from: cutFrame, to: cutFrame };
+      startDrag(e,
+        (f) => { cutDragRef.current.to = f; },
+        () => {
+          const { from, to } = cutDragRef.current;
+          if (from !== to) {
+            onAddCut(from);     // remove old position
+            onAddCut(to);       // add new position
+          }
+        },
+      );
+    },
+    [startDrag, onAddCut],
+  );
+
+  // Timeline bar click: move playhead to clicked position
+  const handleBarClick = useCallback(
     (e: React.MouseEvent) => {
-      e.preventDefault();
-      const seg = findSegmentAt(e);
-      if (seg) {
-        const frame = frameFromEvent(e);
-        setContextMenu({
-          x: e.clientX,
-          y: e.clientY,
-          segmentId: seg.id,
-          frame,
-        });
-      } else {
-        setContextMenu(null);
-      }
+      let f = frameFromEvent(e);
+      f = snapFrame(f);
+      onFrameChange(f);
     },
-    [findSegmentAt, frameFromEvent]
+    [frameFromEvent, snapFrame, onFrameChange],
   );
 
-  useEffect(() => {
-    if (contextMenu) {
-      const close = () => setContextMenu(null);
-      const id = setTimeout(() => {
-        window.addEventListener("click", close);
-      }, 0);
-      return () => {
-        clearTimeout(id);
-        window.removeEventListener("click", close);
-      };
-    }
-  }, [contextMenu]);
+  // Ctrl+click on bar or segment: add cut
+  const handleBarCtrlClick = useCallback(
+    (e: React.MouseEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        const f = snapFrame(frameFromEvent(e));
+        onAddCut(f);
+      }
+    },
+    [frameFromEvent, snapFrame, onAddCut],
+  );
 
+  // Esc to deselect
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onSelectionChange(null, null);
-        setContextMenu(null);
-      }
+      if (e.key === "Escape") onSelectSegment(0, 0); // signal deselect
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onSelectionChange]);
+  }, [onSelectSegment]);
 
-  const currentPercent = (currentFrame / Math.max(totalFrames - 1, 1)) * 100;
+  // Derive segments from cuts
+  const segments = useMemo(() => {
+    const cuts = [0, ...cutPoints.filter((c) => c > 0 && c < totalFrames - 1), totalFrames - 1];
+    const segs: { start: number; end: number; label: number | null }[] = [];
+    for (let i = 0; i < cuts.length - 1; i++) {
+      const start = cuts[i];
+      const end = i === cuts.length - 2 ? cuts[i + 1] : cuts[i + 1] - 1;
+      const ann = annotations.find((a) => a.start_frame === start);
+      segs.push({ start, end, label: ann?.label ?? null });
+    }
+    return segs;
+  }, [cutPoints, annotations, totalFrames]);
+
+  const playheadPct = totalFrames > 1 ? (currentFrame / (totalFrames - 1)) * 100 : 0;
 
   return (
-    <div className="w-full select-none relative">
+    <div className="w-full select-none overflow-visible">
+      {/* Timeline bar */}
       <div
         ref={barRef}
-        className="relative w-full h-10 bg-secondary rounded overflow-hidden"
-        style={{ cursor: hoveredEdge ? "ew-resize" : "pointer" }}
-        onMouseDown={handleMouseDown}
-        onClick={handleClick}
-        onMouseMove={handleMouseMove}
-        onContextMenu={handleContextMenu}
+        className="relative w-full h-14 bg-secondary rounded cursor-pointer overflow-visible mt-3"
+        onClick={(e) => { handleBarCtrlClick(e); handleBarClick(e); }}
+        onMouseMove={(e) => setHoverFrame(frameFromEvent(e))}
+        onMouseLeave={() => setHoverFrame(null)}
       >
-        {/* Annotation segments */}
-        {annotations.map((seg) => {
-          const left =
-            (seg.start_frame / Math.max(totalFrames - 1, 1)) * 100;
-          const width =
-            ((seg.end_frame - seg.start_frame + 1) /
-              Math.max(totalFrames, 1)) *
-            100;
-          const isSelected = selectedSegments.has(seg.id);
+        {/* Segment colors */}
+        {segments.map((seg) => {
+          const left = totalFrames > 1 ? (seg.start / (totalFrames - 1)) * 100 : 0;
+          const width = totalFrames > 1 ? ((seg.end - seg.start + 1) / (totalFrames - 1)) * 100 : 100;
+          const sel =
+            selectedSegment &&
+            selectedSegment.start === seg.start &&
+            selectedSegment.end === seg.end;
+          const color =
+            seg.label === 1 ? "bg-emerald-500/40" :
+            seg.label === 0 ? "bg-destructive/40" :
+            "bg-foreground/5";
           return (
             <div
-              key={seg.id}
-              className={`absolute top-0 h-full ${
-                seg.label === 1
-                  ? "bg-emerald-500/60"
-                  : "bg-destructive/60"
-              } ${isSelected ? "ring-2 ring-inset ring-blue-500" : ""}`}
-              style={{
-                left: `${left}%`,
-                width: `${Math.max(width, 0.3)}%`,
+              key={seg.start}
+              className={`absolute top-0 h-full ${color} ${sel ? "ring-2 ring-inset ring-blue-500" : ""}`}
+              style={{ left: `${left}%`, width: `${Math.max(width, 0.5)}%` }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectSegment(seg.start, seg.end);
               }}
-              title={`${seg.label === 1 ? "成功" : "失败"}: ${seg.start_frame}-${seg.end_frame}`}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                // Double-click unlabeled segment: add cut at start and end+1
+                if (seg.label === null) {
+                  onAddCut(seg.start);
+                  if (seg.end + 1 < totalFrames - 1) onAddCut(seg.end + 1);
+                }
+              }}
+              title={`${seg.start}-${seg.end} ${seg.label === 1 ? "✓成功" : seg.label === 0 ? "✗失败" : "未标记 (双击切分)"}`}
             />
           );
         })}
 
-        {/* Selection range */}
-        {selectionStart !== null && selectionEnd !== null && (
+        {/* Cut markers */}
+        {cutPoints
+          .filter((c) => c > 0 && c < totalFrames - 1)
+          .map((c) => {
+            const left = totalFrames > 1 ? (c / (totalFrames - 1)) * 100 : 0;
+            return (
+              <div
+                key={c}
+                className="absolute top-0 w-px h-full bg-red-500 z-10 cursor-col-resize hover:bg-red-400 hover:w-0.5"
+                style={{ left: `calc(${left}% - 2px)` }}
+                title={`切点 ${c} (拖拽移动 / 点击删除)`}
+                onMouseDown={(e) => {
+                  cutDragRef.current.from = c;
+                  cutDragRef.current.to = c;
+                  handleCutDrag(c)(e);
+                }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  // Only delete if no drag happened (from == to)
+                  if (cutDragRef.current.from === c && cutDragRef.current.to === c) {
+                    onAddCut(c);
+                  }
+                }}
+              />
+            );
+          })}
+
+        {/* Playhead vertical line through bar */}
+        <div
+          className="absolute top-0 z-20 pointer-events-none"
+          style={{ left: `calc(${playheadPct}% - 0.5px)` }}
+        >
+          <div className={`w-[2px] h-full ${snapped ? "bg-yellow-400" : "bg-primary"}`} />
+        </div>
+        {/* Triangle above bar, draggable */}
+        <div
+          className={`absolute z-30 cursor-grab active:cursor-grabbing ${snapped ? "text-yellow-400" : "text-primary"}`}
+          style={{
+            left: `${playheadPct}%`,
+            top: -14,
+            transform: "translateX(-50%)",
+          }}
+          onMouseDown={handlePlayheadMouseDown}
+          title="拖动寻帧"
+        >
+          <svg width="14" height="14" viewBox="0 0 14 14">
+            <polygon points="7,14 0,0 14,0" fill="currentColor" />
+          </svg>
+        </div>
+
+        {/* Hover indicator */}
+        {hoverFrame !== null && (
           <div
-            className="absolute top-0 h-full bg-primary/30"
-            style={{
-              left: `${(Math.min(selectionStart, selectionEnd) / Math.max(totalFrames - 1, 1)) * 100}%`,
-              width: `${(Math.abs(selectionEnd - selectionStart) / Math.max(totalFrames, 1)) * 100}%`,
-            }}
+            className="absolute top-0 w-px h-full bg-foreground/30 z-10 pointer-events-none"
+            style={{ left: `${totalFrames > 1 ? (hoverFrame / (totalFrames - 1)) * 100 : 0}%` }}
           />
         )}
-
-        {/* Current frame indicator */}
-        <div
-          className="absolute top-0 w-0.5 h-full bg-primary z-10 shadow-sm"
-          style={{ left: `${currentPercent}%` }}
-        />
       </div>
 
-      {/* Frame labels */}
-      <div className="flex justify-between text-xs text-muted-foreground mt-1">
-        <span>0</span>
-        <span>{Math.floor(totalFrames / 2)}</span>
-        <span>{totalFrames - 1}</span>
-      </div>
-
-      {/* Resize tooltip */}
-      {tooltip && (
-        <div
-          className="fixed bg-popover text-popover-foreground px-2 py-1 rounded text-xs shadow-md pointer-events-none z-50"
-          style={{ left: tooltip.x, top: tooltip.y }}
-        >
-          帧 {tooltip.frame}
-        </div>
-      )}
-
-      {/* Context menu */}
-      {contextMenu && (
-        <div
-          className="fixed bg-popover text-popover-foreground rounded shadow-lg border py-1 z-50 min-w-[120px]"
-          style={{ left: contextMenu.x, top: contextMenu.y }}
-          onContextMenu={(e) => e.preventDefault()}
-        >
-          <button
-            className="w-full px-3 py-1.5 text-left text-sm hover:bg-accent"
-            onClick={() => {
-              onSegmentDelete(contextMenu.segmentId);
-              setContextMenu(null);
-            }}
-          >
-            删除
-          </button>
-          <button
-            className="w-full px-3 py-1.5 text-left text-sm hover:bg-accent"
-            onClick={() => {
-              onSegmentSplit(contextMenu.segmentId, contextMenu.frame);
-              setContextMenu(null);
-            }}
-          >
-            在此处拆分
-          </button>
-        </div>
-      )}
     </div>
   );
 }
