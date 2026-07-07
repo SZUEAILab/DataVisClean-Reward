@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Optional
+# 修正：导入大写 Dict、List
+from typing import Optional, Dict, List
 
 from pydantic import BaseModel
 
@@ -12,18 +13,20 @@ class DatasetInfo(BaseModel):
     episode_count: int
     annotated_count: int
     total_frames: int
-    cameras: list[str]
-    crop_configs: dict[str, list] = {}
+    cameras: List[str]
+    crop_configs: Dict[str, List[float]] = {}
 
 
 class EpisodeInfo(BaseModel):
     name: str
     dataset: str
     frame_count: int
-    cameras: list[str]
-    camera_mapping: dict[str, str]
+    cameras: List[str]
+    camera_mapping: Dict[str, str]
     annotated_count: int
-    crop_configs: dict[str, list] = {}
+    crop_configs: Dict[str, List[float]] = {}
+    # 六维力：key=帧号，value=[Fx,Fy,Fz,Mx,My,Mz]
+    force_6d: Dict[int, List[float]] = {}
 
 
 class AnnotationSegment(BaseModel):
@@ -56,7 +59,7 @@ class ExportInfo(BaseModel):
     success_count: int
     failure_count: int
     episode_count: int
-    annotated_episodes: list[str]
+    annotated_episodes: List[str]
 
 
 class ExportResult(BaseModel):

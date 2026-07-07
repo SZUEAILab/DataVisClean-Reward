@@ -10,15 +10,17 @@ export interface DatasetInfo {
   crop_configs: Record<string, CropInfo>;
 }
 
-export interface EpisodeInfo {
+export type EpisodeInfo = {
   name: string;
   dataset: string;
   frame_count: number;
   cameras: string[];
   camera_mapping: Record<string, string>;
   annotated_count: number;
-  crop_configs: Record<string, CropInfo>;
-}
+  crop_configs: Record<string, number[]>;
+  // 新增六维力
+  force_6d?: Record<number, number[]>;
+};
 
 export interface AnnotationSegment {
   id: number;
