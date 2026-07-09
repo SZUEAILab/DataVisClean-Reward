@@ -94,3 +94,21 @@ export async function exportDataset(dataset: string): Promise<ExportResult> {
     method: "POST",
   });
 }
+
+// ── Force/torque data ─────────────────────────────────────────────────
+
+export interface ForceData {
+  frames: number[];
+  raw_force: Record<string, number[]>;
+  zero_force: Record<string, number[]>;
+  axis_names: string[];
+}
+
+export async function getForceData(
+  dataset: string,
+  episode: string
+): Promise<ForceData> {
+  return fetchJSON(
+    `/api/datasets/${encodeURIComponent(dataset)}/episodes/${encodeURIComponent(episode)}/force`
+  );
+}

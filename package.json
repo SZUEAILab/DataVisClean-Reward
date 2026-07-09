@@ -5,7 +5,7 @@
   "description": "Multi-view binary classifier training data selector",
   "scripts": {
     "dev": "concurrently -n backend,frontend -c blue,green \"npm run dev:backend\" \"npm run dev:frontend\"",
-    "dev:backend": "cd backend && DATA_ROOT=${DATA_ROOT:-.} uv run uvicorn main:app --host 0.0.0.0 --port 9055",
+    "dev:backend": "cd backend && DATA_ROOT=${DATA_ROOT:-../../datasets} uv run uvicorn main:app --host 0.0.0.0 --port 9055",
     "dev:frontend": "cd frontend && npm run dev",
     "build": "cd frontend && npm run build",
     "lint": "cd frontend && npm run lint",

@@ -8,6 +8,7 @@ import type { EpisodeInfo, AnnotationSegment } from "@/lib/types";
 import DualCamera from "@/components/DualCamera";
 import Timeline from "@/components/Timeline";
 import SegmentList from "@/components/SegmentList";
+import ForcePanel from "@/components/ForcePanel";
 import { ExportDialog } from "@/components/ExportDialog";
 import { DatasetConfigDialog } from "@/components/DatasetConfigDialog";
 import { Button } from "@/components/ui/button";
@@ -35,6 +36,7 @@ export default function AnnotatorPage() {
   const [playing, setPlaying] = useState(false);
   const [playSpeed, setPlaySpeed] = useState(1);
   const [showExport, setShowExport] = useState(false);
+  const [snapped, setSnapped] = useState(false);
 
   // Debounced frame for scrubbing (skip intermediate frames during fast drag)
   const scrubRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -135,18 +137,44 @@ export default function AnnotatorPage() {
     [refreshAnnotations],
   );
 
+  // Snap frame to nearest annotation/cut boundary
+  const snapThreshold = 3;
+  const snapFrame = useCallback((frame: number): { frame: number; snapped: boolean } => {
+    const targets = new Set<number>();
+    for (const a of annotations) {
+      targets.add(a.start_frame);
+      targets.add(a.end_frame);
+    }
+    for (const c of cutPoints) targets.add(c);
+    let best = frame;
+    let bestDist = snapThreshold + 1;
+    for (const t of targets) {
+      const d = Math.abs(t - frame);
+      if (d < bestDist) { bestDist = d; best = t; }
+    }
+    return { frame: best, snapped: best !== frame };
+  }, [annotations, cutPoints]);
+
   // Keyboard shortcuts
   useEffect(() => {
     if (!info) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       switch (e.key) {
-        case "ArrowLeft":
-          setCurrentFrame((p) => Math.max(0, p - 1));
+        case "ArrowLeft": {
+          const target = Math.max(0, currentFrame - 1);
+          const s = snapFrame(target);
+          setSnapped(s.snapped);
+          setCurrentFrame(s.frame);
           break;
-        case "ArrowRight":
-          setCurrentFrame((p) => Math.min(info.frame_count - 1, p + 1));
+        }
+        case "ArrowRight": {
+          const target = Math.min(info.frame_count - 1, currentFrame + 1);
+          const s = snapFrame(target);
+          setSnapped(s.snapped);
+          setCurrentFrame(s.frame);
           break;
+        }
         case " ":
           e.preventDefault();
           setPlaying((p) => !p);
@@ -173,7 +201,7 @@ export default function AnnotatorPage() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [info, currentFrame, selectedSegment, annotations, handleAddCut, handleMarkSegment, handleDelete]);
+  }, [info, currentFrame, selectedSegment, annotations, handleAddCut, handleMarkSegment, handleDelete, snapFrame]);
 
   if (loading) return <LoadingSpinner fullScreen />;
 
@@ -220,6 +248,15 @@ export default function AnnotatorPage() {
           cameras={info.cameras} cameraMapping={info.camera_mapping}
           currentFrame={currentFrame} playing={playing} fps={playSpeed * 20}
           totalFrames={info.frame_count} onFrame={onWSFrame}
+        />
+      </div>
+
+      {/* Force/Torque Panel */}
+      <div className="flex-shrink-0">
+        <ForcePanel
+          dataset={dataset} episode={episode}
+          currentFrame={currentFrame} totalFrames={info.frame_count}
+          snapped={snapped}
         />
       </div>
 
@@ -272,7 +309,7 @@ export default function AnnotatorPage() {
           annotations={annotations}
           cutPoints={cutPoints}
           selectedSegment={selectedSegment}
-          onFrameChange={(f) => { setCurrentFrame(f); setSelectedSegment(null); }}
+          onFrameChange={(f) => { setCurrentFrame(f); setSelectedSegment(null); setSnapped(false); }}
           onAddCut={handleAddCut}
           onSelectSegment={(start, end) => start === 0 && end === 0 ? setSelectedSegment(null) : setSelectedSegment({ start, end })}
         />

@@ -289,3 +289,98 @@ async def stream_frames(
             "Pragma": "no-cache",
         },
     )
+
+
+# ── Force/torque data API ────────────────────────────────────────────
+
+import pandas as pd
+
+
+def _read_xlsx_force(dataset: str, episode: str) -> dict | None:
+    """Read 6-axis force/torque time series from episode xlsx.
+
+    Returns a dict with:
+      - frames: list of frame indices
+      - raw_force: {Fx,Fy,Fz,Tx,Ty,Tz} each list of floats  (原始六维力)
+      - zero_force: {Fx,Fy,Fz,Tx,Ty,Tz} each list of floats (已标定去重力)
+
+    zero_force 是经过标定、去掉了末端夹爪重力后的六维力，前端直接用。
+
+    Returns None if the xlsx file doesn't exist or has no force columns.
+    """
+    ep_dir = main.DATA_ROOT / dataset / episode
+    xlsx_path = ep_dir / "episode_data.xlsx"
+    if not xlsx_path.exists():
+        return None
+
+    try:
+        df = pd.read_excel(xlsx_path, engine="openpyxl")
+    except Exception:
+        return None
+
+    # Detect arm: match "_force_data_0" but NOT "*_zero_force_data_0"
+    force_cols_raw = [c for c in df.columns
+                      if c.endswith("_force_data_0")
+                      and "_zero_force_data_0" not in c
+                      and "_work_zero_force_data_0" not in c
+                      and "_tool_zero_force_data_0" not in c]
+    force_cols_zero = [c for c in df.columns
+                       if c.endswith("_zero_force_data_0")
+                       and "_work_zero_force_data_0" not in c
+                       and "_tool_zero_force_data_0" not in c]
+
+    if not force_cols_raw and not force_cols_zero:
+        return None
+
+    prefix_raw = force_cols_raw[0].replace("_force_data_0", "") if force_cols_raw else None
+    prefix_zero = force_cols_zero[0].replace("_zero_force_data_0", "") if force_cols_zero else None
+
+    axis_names = ["Fx", "Fy", "Fz", "Tx", "Ty", "Tz"]
+    frames = df["frame_id"].tolist() if "frame_id" in df.columns else list(range(len(df)))
+
+    def _safe_float(v) -> float:
+        try:
+            f = float(v)
+            if pd.isna(f):
+                return 0.0
+            return f
+        except (ValueError, TypeError):
+            return 0.0
+
+    raw_force = {}
+    zero_force = {}
+    for i, name in enumerate(axis_names):
+        raw_col = f"{prefix_raw}_force_data_{i}" if prefix_raw else None
+        zero_col = f"{prefix_zero}_zero_force_data_{i}" if prefix_zero else None
+
+        raw_vals = df[raw_col].tolist() if raw_col and raw_col in df.columns else None
+        zero_vals = df[zero_col].tolist() if zero_col and zero_col in df.columns else None
+
+        if raw_vals is not None:
+            raw_force[name] = [_safe_float(v) for v in raw_vals]
+        if zero_vals is not None:
+            zero_force[name] = [_safe_float(v) for v in zero_vals]
+
+    return {
+        "frames": frames,
+        "raw_force": raw_force,
+        "zero_force": zero_force,
+        "axis_names": axis_names,
+    }
+
+
+@router.get("/{dataset}/episodes/{episode}/force")
+def get_force_data(dataset: str, episode: str):
+    """Get 6-axis force/torque time series for an episode.
+
+    Returns de-zeroed force (raw - zero) suitable for Chart.js visualization.
+    """
+    ep_dir = main.DATA_ROOT / dataset / episode
+    if not ep_dir.exists():
+        raise HTTPException(status_code=404, detail="Episode not found")
+
+    data = _read_xlsx_force(dataset, episode)
+    if data is None:
+        raise HTTPException(status_code=404, detail="No force data in this episode")
+
+    return data

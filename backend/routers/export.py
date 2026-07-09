@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 from PIL import Image
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
@@ -24,10 +25,78 @@ EXPORT_DIR = Path("exports")
 # Background export tasks: {task_id: {status, progress, result}}
 _export_tasks: dict[str, dict] = {}
 
+# Cache for xlsx dataframes to avoid re-reading per frame
+_xlsx_cache: dict[str, pd.DataFrame] = {}
+
+
+def _get_episode_df(dataset: str, episode: str) -> pd.DataFrame | None:
+    """Read episode xlsx into DataFrame, cached per episode."""
+    cache_key = f"{dataset}/{episode}"
+    if cache_key in _xlsx_cache:
+        return _xlsx_cache[cache_key]
+    ep_dir = main.DATA_ROOT / dataset / episode
+    xlsx_path = ep_dir / "episode_data.xlsx"
+    if not xlsx_path.exists():
+        return None
+    try:
+        df = pd.read_excel(xlsx_path, engine="openpyxl")
+        _xlsx_cache[cache_key] = df
+        return df
+    except Exception:
+        return None
+
+
+def _read_force_at_frame(df: pd.DataFrame, frame: int) -> dict:
+    """Read de-zeroed 6-axis force at a specific frame from xlsx DataFrame.
+
+    Returns dict with keys: tcp_force (6,) numpy array.
+    Also includes raw and zero force arrays.
+    """
+    row = df[df["frame_id"] == frame]
+    if row.empty:
+        return {}
+
+    # Detect arm prefix (match "_force_data_0" but NOT "_zero_force_data_0")
+    force_cols = [c for c in df.columns
+                  if c.endswith("_force_data_0") and not c.endswith("_zero_force_data_0")]
+    if not force_cols:
+        return {}
+
+    prefix = force_cols[0].replace("_force_data_0", "")
+    row_data = row.iloc[0]
+
+    def _safe_f(key: str) -> float:
+        try:
+            v = row_data.get(key, 0)
+            if v is None:
+                return 0.0
+            f = float(v)
+            if pd.isna(f):
+                return 0.0
+            return f
+        except (ValueError, TypeError):
+            return 0.0
+
+    result = {}
+    # Raw 6-axis force (原始值)
+    raw = np.array([_safe_f(f"{prefix}_force_data_{i}") for i in range(6)], dtype=np.float32)
+    # Zero force: 已标定去重力 (Fx,Fy,Fz,Tx,Ty,Tz)
+    zero = np.array([_safe_f(f"{prefix}_zero_force_data_{i}") for i in range(6)], dtype=np.float32)
+
+    result["raw_force"] = raw
+    # tcp_force = 已标定去重力的六维力（hilserl 分类器用）
+    result["tcp_force"] = zero
+
+    return result
+
 
 def _build_transition(dataset: str, episode: str, frame: int, label: int,
-                      camera_mapping: dict, crops: dict | None = None) -> dict:
-    """Build a single transition dict from a frame. Applies crop if configured."""
+                      camera_mapping: dict, crops: dict | None = None,
+                      df: pd.DataFrame | None = None) -> dict:
+    """Build a single transition dict from a frame. Applies crop if configured.
+
+    Now includes de-zeroed 6-axis force (tcp_force) in observations.
+    """
     ep_dir = main.DATA_ROOT / dataset / episode
 
     observations = {}
@@ -53,8 +122,26 @@ def _build_transition(dataset: str, episode: str, frame: int, label: int,
             policy_key = classifier_key.replace("_classifier", "_policy")
             observations[policy_key] = obs
 
-    # State: flattened concatenation of proprio keys (6+6+3+3+2 = 20 dims)
-    observations["state"] = np.zeros(20, dtype=np.float32)
+    # ── Proprioceptive state ──
+    # Read force data from xlsx if available
+    force_data = {}
+    if df is not None:
+        force_data = _read_force_at_frame(df, frame)
+
+    # Build state vector: tcp_force(6) + placeholder for zeros
+    # State format matches hilserl proprio_keys order:
+    #   tcp_pose(6) + tcp_vel(6) + tcp_force(6) + tcp_torque(6) + gripper_pose(1) = 25
+    # For now we only have force data; fill rest with zeros
+    tcp_force = force_data.get("tcp_force", np.zeros(6, dtype=np.float32))
+    state = np.zeros(25, dtype=np.float32)
+    state[12:18] = tcp_force  # tcp_force at indices 12-17
+
+    observations["state"] = state
+
+    # Also include force data as separate observation keys for direct access
+    if force_data:
+        observations["tcp_force"] = force_data.get("tcp_force", np.zeros(6, dtype=np.float32))
+        observations["tcp_force_raw"] = force_data.get("raw_force", np.zeros(6, dtype=np.float32))
 
     return {
         "observations": observations,
@@ -117,11 +204,12 @@ def _run_export(dataset: str, task_id: str, max_fail_ratio: int = 0):
         done = 0
 
         for ep_name in annotated_episodes:
+            ep_df = _get_episode_df(dataset, ep_name)
             annotations = list_annotations(dataset, ep_name)
             for seg in annotations:
                 for frame in range(seg["start_frame"], seg["end_frame"] + 1):
                     transition = _build_transition(
-                        dataset, ep_name, frame, seg["label"], camera_mapping, crops
+                        dataset, ep_name, frame, seg["label"], camera_mapping, crops, ep_df
                     )
                     if seg["label"] == 1:
                         success_transitions.append(transition)
